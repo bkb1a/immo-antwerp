@@ -69,9 +69,11 @@ jobs:
         run: |
           src="$RUNNER_TEMP/code/immo-antwerp/digest_preview.html"
           test -f "$src" || exit 0
+          # Start from the latest main, so a commit made during the run cannot conflict.
+          git fetch -q origin main
+          git reset -q --hard FETCH_HEAD
           cp "$src" index.html
           git add index.html
           git -c user.name="immo-digest" -c user.email="immo-digest@users.noreply.github.com" \
             commit -q -m "Update $(date -u +%F)" || exit 0
-          git pull -q --rebase   # in case something else was committed during the run
-          git push -q
+          git push -q origin HEAD:main

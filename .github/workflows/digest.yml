@@ -1,0 +1,75 @@
+name: Daily immo digest
+
+# Runs the digest code (kept in a private repo, fetched read-only at run time), emails the
+# new listings and commits the refreshed page (index.html) to this repo.
+
+on:
+  schedule:           # GitHub cron is UTC-only: one entry per season, the gate step picks the right one
+    - cron: "30 5 * * *"   # 07:30 Belgian summer time
+    - cron: "30 6 * * *"   # 07:30 Belgian winter time
+  workflow_dispatch:
+    inputs:
+      to:
+        description: "Who gets the email of this manual run"
+        type: choice
+        options: [sender, recipients]
+        default: sender
+
+permissions:
+  contents: write
+
+concurrency:
+  group: digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      GMAIL_USER: ${{ secrets.GMAIL_USER }}
+      GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+      DIGEST_TO: ${{ inputs.to }}   # empty on scheduled runs -> recipients from the private config
+    steps:
+      - name: Gate (only the cron entry that matches the current Belgian UTC offset runs)
+        id: gate
+        run: |
+          offset=$(TZ=Europe/Brussels date +%z)
+          go=true
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            if [ "${{ github.event.schedule }}" = "30 5 * * *" ] && [ "$offset" != "+0200" ]; then go=false; fi
+            if [ "${{ github.event.schedule }}" = "30 6 * * *" ] && [ "$offset" != "+0100" ]; then go=false; fi
+            echo "SEND_AT_LOCAL=08:00" >> "$GITHUB_ENV"   # scheduled runs hold the email until 08:00
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.go == 'true'
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.go == 'true'
+        with:
+          python-version: "3.12"
+      - name: Fetch the digest code (private, read-only key)
+        if: steps.gate.outputs.go == 'true'
+        env:
+          CODE_DEPLOY_KEY: ${{ secrets.CODE_DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh && echo "$CODE_DEPLOY_KEY" > ~/.ssh/code && chmod 600 ~/.ssh/code
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/code -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            git clone --quiet --depth 1 git@github.com:gusfoods/immo-digest.git "$RUNNER_TEMP/code"
+          rm -f ~/.ssh/code
+          pip install --quiet requests pyyaml
+      - name: Run the digest
+        if: steps.gate.outputs.go == 'true'
+        run: cd "$RUNNER_TEMP/code/immo-antwerp" && python pipeline.py
+      - name: Publish the page
+        if: always() && steps.gate.outputs.go == 'true'
+        run: |
+          src="$RUNNER_TEMP/code/immo-antwerp/digest_preview.html"
+          test -f "$src" || exit 0
+          cp "$src" index.html
+          git add index.html
+          git -c user.name="immo-digest" -c user.email="immo-digest@users.noreply.github.com" \
+            commit -q -m "Update $(date -u +%F)" || exit 0
+          git push -q

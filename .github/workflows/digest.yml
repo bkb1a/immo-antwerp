@@ -1,12 +1,13 @@
 name: Daily immo digest
 
 # Runs the digest code (kept in a private repo, fetched read-only at run time), emails the
-# new listings and commits the refreshed page (index.html) to this repo.
+# new listings at 08:00 Belgian time and commits the refreshed page (index.html) to this repo.
+# Scheduled runs start 90 minutes early to absorb late starts.
 
 on:
   schedule:           # GitHub cron is UTC-only: one entry per season, the gate step picks the right one
-    - cron: "30 5 * * *"   # 07:30 Belgian summer time
-    - cron: "30 6 * * *"   # 07:30 Belgian winter time
+    - cron: "30 4 * * *"   # 06:30 Belgian summer time
+    - cron: "30 5 * * *"   # 06:30 Belgian winter time
   workflow_dispatch:
     inputs:
       to:
@@ -39,8 +40,8 @@ jobs:
           offset=$(TZ=Europe/Brussels date +%z)
           go=true
           if [ "${{ github.event_name }}" = "schedule" ]; then
-            if [ "${{ github.event.schedule }}" = "30 5 * * *" ] && [ "$offset" != "+0200" ]; then go=false; fi
-            if [ "${{ github.event.schedule }}" = "30 6 * * *" ] && [ "$offset" != "+0100" ]; then go=false; fi
+            if [ "${{ github.event.schedule }}" = "30 4 * * *" ] && [ "$offset" != "+0200" ]; then go=false; fi
+            if [ "${{ github.event.schedule }}" = "30 5 * * *" ] && [ "$offset" != "+0100" ]; then go=false; fi
             echo "SEND_AT_LOCAL=08:00" >> "$GITHUB_ENV"   # scheduled runs hold the email until 08:00
           fi
           echo "go=$go" >> "$GITHUB_OUTPUT"
@@ -57,7 +58,7 @@ jobs:
         run: |
           mkdir -p ~/.ssh && echo "$CODE_DEPLOY_KEY" > ~/.ssh/code && chmod 600 ~/.ssh/code
           GIT_SSH_COMMAND="ssh -i ~/.ssh/code -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
-            git clone --quiet --depth 1 git@github.com:gusfoods/immo-digest.git "$RUNNER_TEMP/code"
+            git clone --quiet --depth 1 git@github.com:bkb1a/immo-digest.git "$RUNNER_TEMP/code"
           rm -f ~/.ssh/code
           pip install --quiet requests pyyaml
       - name: Run the digest
@@ -72,4 +73,5 @@ jobs:
           git add index.html
           git -c user.name="immo-digest" -c user.email="immo-digest@users.noreply.github.com" \
             commit -q -m "Update $(date -u +%F)" || exit 0
+          git pull -q --rebase   # in case something else was committed during the run
           git push -q

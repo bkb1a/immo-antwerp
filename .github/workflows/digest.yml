@@ -15,6 +15,10 @@ on:
         type: choice
         options: [sender, recipients]
         default: sender
+      refetch:
+        description: "Read agency candidates again that earlier runs rejected (slow, one-off)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -32,6 +36,7 @@ jobs:
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       GMAIL_USER: ${{ secrets.GMAIL_USER }}
       GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+      REFETCH_REJECTED: ${{ inputs.refetch && '1' || '' }}
       DIGEST_TO: ${{ inputs.to }}   # empty on scheduled runs -> recipients from the private config
     steps:
       - name: Gate (only the cron entry that matches the current Belgian UTC offset runs)

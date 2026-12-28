@@ -15,6 +15,10 @@ on:
         type: choice
         options: [sender, recipients]
         default: sender
+      send_at:
+        description: "Hold the email until this Belgian time, e.g. 08:00 (empty = send at once)"
+        type: string
+        default: ""
       refetch:
         description: "Read agency candidates again that earlier runs rejected (slow, one-off)"
         type: boolean
@@ -37,6 +41,7 @@ jobs:
       GMAIL_USER: ${{ secrets.GMAIL_USER }}
       GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
       REFETCH_REJECTED: ${{ inputs.refetch && '1' || '' }}
+      SEND_AT_LOCAL: ${{ inputs.send_at }}
       DIGEST_TO: ${{ inputs.to }}   # empty on scheduled runs -> recipients from the private config
     steps:
       - name: Gate (only the cron entry that matches the current Belgian UTC offset runs)

@@ -2,12 +2,12 @@ name: Daily immo digest
 
 # Runs the digest code (kept in a private repo, fetched read-only at run time), emails the
 # new listings at 08:00 Belgian time and commits the refreshed page (index.html) to this repo.
-# Scheduled runs start 90 minutes early to absorb late starts.
+# The daily run is started early by Supabase and holds the email until 08:00.
 
 on:
-  schedule:           # GitHub cron is UTC-only: one entry per season, the gate step picks the right one
-    - cron: "30 4 * * *"   # 06:30 Belgian summer time
-    - cron: "30 5 * * *"   # 06:30 Belgian winter time
+  # No schedule here: GitHub's own timer proved unreliable. A daily pg_cron job in Supabase
+  # (05:30 UTC, see scheduler.sql in the code repo) dispatches this workflow with
+  # to=recipients and send_at=08:00.
   workflow_dispatch:
     inputs:
       to:

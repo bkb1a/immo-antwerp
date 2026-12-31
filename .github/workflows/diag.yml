@@ -1,0 +1,36 @@
+name: Network check (temporary)
+on:
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install --quiet requests
+          UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+          echo "runner address: $(curl -s https://api.ipify.org)"
+          for u in https://provas.be/tekoop https://ilovejacq.be/kopen "https://www.dewaele.com/nl/te-koop/2600-antwerpen-berchem?page=1" https://deboerenpartners.be/koop/alle-types/alle-gemeenten https://sinjoor.be/te-koop https://www.owen.be/te-koop https://www.walls.be/tekoop https://www.heylenvastgoed.be/kopen https://www.combell.com/ https://www.immoweb.be/nl; do
+            host=$(echo "$u" | cut -d/ -f3)
+            echo "=== $u  -> $(getent ahostsv4 $host | head -1 | cut -d' ' -f1)"
+            echo "  curl default : $(curl -s -o /dev/null -m 20 -w '%{http_code} http%{http_version} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total} err=%{errormsg}' "$u")"
+            sleep 3
+            echo "  curl browserUA: $(curl -s -o /dev/null -m 20 -A "$UA" -H 'Accept-Language: nl-BE,nl;q=0.9,en;q=0.8' -w '%{http_code} http%{http_version} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total} err=%{errormsg}' "$u")"
+            sleep 3
+            echo "  curl http1.1  : $(curl -s -o /dev/null -m 20 --http1.1 -A "$UA" -w '%{http_code} err=%{errormsg}' "$u")"
+            sleep 3
+            python - "$u" "$UA" <<'PY'
+          import sys, requests
+          u, ua = sys.argv[1], sys.argv[2]
+          for name, h in (("requests ownUA", {}), ("requests brUA ", {"User-Agent": ua, "Accept-Language": "nl-BE,nl;q=0.9,en;q=0.8"})):
+              try:
+                  r = requests.get(u, headers=h, timeout=20)
+                  print(f"  {name}: {r.status_code} {r.headers.get('server')} len={len(r.content)}")
+              except Exception as e:
+                  print(f"  {name}: EXC {type(e).__name__} {str(e)[:110]}")
+          PY
+            sleep 3
+          done

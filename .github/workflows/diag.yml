@@ -4,33 +4,50 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
     steps:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - env:
+          CODE_DEPLOY_KEY: ${{ secrets.CODE_DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh && echo "$CODE_DEPLOY_KEY" > ~/.ssh/code && chmod 600 ~/.ssh/code
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/code -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new" \
+            git clone --quiet --depth 1 git@github.com:bkb1a/immo-digest.git "$RUNNER_TEMP/code"
+          rm -f ~/.ssh/code
+          pip install --quiet requests pyyaml
       - run: |
-          pip install --quiet requests
-          UA="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-          echo "runner address: $(curl -s https://api.ipify.org)"
-          for u in https://provas.be/tekoop https://ilovejacq.be/kopen "https://www.dewaele.com/nl/te-koop/2600-antwerpen-berchem?page=1" https://deboerenpartners.be/koop/alle-types/alle-gemeenten https://sinjoor.be/te-koop https://www.owen.be/te-koop https://www.walls.be/tekoop https://www.heylenvastgoed.be/kopen https://www.combell.com/ https://www.immoweb.be/nl; do
-            host=$(echo "$u" | cut -d/ -f3)
-            echo "=== $u  -> $(getent ahostsv4 $host | head -1 | cut -d' ' -f1)"
-            echo "  curl default : $(curl -s -o /dev/null -m 20 -w '%{http_code} http%{http_version} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total} err=%{errormsg}' "$u")"
-            sleep 3
-            echo "  curl browserUA: $(curl -s -o /dev/null -m 20 -A "$UA" -H 'Accept-Language: nl-BE,nl;q=0.9,en;q=0.8' -w '%{http_code} http%{http_version} connect=%{time_connect} tls=%{time_appconnect} total=%{time_total} err=%{errormsg}' "$u")"
-            sleep 3
-            echo "  curl http1.1  : $(curl -s -o /dev/null -m 20 --http1.1 -A "$UA" -w '%{http_code} err=%{errormsg}' "$u")"
-            sleep 3
-            python - "$u" "$UA" <<'PY'
-          import sys, requests
-          u, ua = sys.argv[1], sys.argv[2]
-          for name, h in (("requests ownUA", {}), ("requests brUA ", {"User-Agent": ua, "Accept-Language": "nl-BE,nl;q=0.9,en;q=0.8"})):
+          cd "$RUNNER_TEMP/code/immo-antwerp" && python -u - <<'PY'
+          # The agency step of the daily run, read-only, with one log line per request.
+          import sys, time
+          from urllib.parse import urlsplit
+          import requests
+          t0 = time.time()
+          orig = requests.Session.request
+          def traced(self, method, url, **kw):
+              u = urlsplit(url); t = time.time()
               try:
-                  r = requests.get(u, headers=h, timeout=20)
-                  print(f"  {name}: {r.status_code} {r.headers.get('server')} len={len(r.content)}")
+                  r = orig(self, method, url, **kw)
+                  if "supabase" not in u.netloc:
+                      print(f"{t - t0:7.1f}s {u.netloc}{u.path[:60]} -> {r.status_code} {len(r.content)}b {time.time() - t:.1f}s", flush=True)
+                  return r
               except Exception as e:
-                  print(f"  {name}: EXC {type(e).__name__} {str(e)[:110]}")
+                  print(f"{t - t0:7.1f}s {u.netloc}{u.path[:60]} -> EXC {type(e).__name__} {str(e)[:90]} {time.time() - t:.1f}s", flush=True)
+                  raise
+          requests.Session.request = traced
+          import fetch_agencies as fa
+          from common import Supa, load_config
+          cfg, supa = load_config(), Supa()
+          known = {f"{r['source']}:{r['source_id']}" for r in supa.select("listings", {"select": "source,source_id"})}
+          last = supa.select("runs", {"select": "source_counts", "order": "id.desc", "limit": 1})
+          sc = (last[0]["source_counts"] or {}) if last else {}
+          skip = known | (set(sc.get("_rejected") or []) - set(sc.get("_watch") or {}))
+          print("skip set:", len(skip), "watch:", len(sc.get("_watch") or {}), flush=True)
+          fa.RETRY_WAIT = 90
+          n = sum(1 for _ in fa.fetch(cfg, known_ids=skip))
+          print("listings yielded:", n, "| failed:", dict(fa.failed), flush=True)
           PY
-            sleep 3
-          done
